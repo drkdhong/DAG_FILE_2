@@ -1,0 +1,383 @@
+{# dag/templates/dag_editor.html #}
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MLOps DAG Editor (SQLAlchemy Blueprint)</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/vis/4.21.0/vis.min.js"></script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/vis/4.21.0/vis.min.css" rel="stylesheet">
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/vis-network/9.1.2/vis-network.min.css" rel="stylesheet" type="text/css" />
+    <style>
+        html, body {
+            height: 100%;
+            min-height: 100%;
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        body { 
+            font-family: Arial, sans-serif; 
+            margin: 0; 
+            display: flex; 
+            flex-direction: column; 
+            height: 100vh;
+        }
+        h1 { text-align: center; color: #333; }
+
+        .main-container {
+            display: flex;
+            flex: 1;
+            border: 1px solid #ddd;
+            border-radius: 8px;
+            overflow: hidden;
+            box-shadow: 0 4px 8px rgba(0,0,0,0.1);
+            height: 80vh;
+            min-height: 550px;
+            margin-bottom: 20px;
+        }
+
+        .palette {
+            width: 180px;
+            background-color: #f9f9f9;
+            border-right: 1px solid #eee;
+            padding: 15px;
+            box-sizing: border-box;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+        .palette h2 {
+            font-size: 1.1em;
+            color: #555;
+            margin-top: 0;
+            border-bottom: 1px solid #eee;
+            padding-bottom: 8px;
+            margin-bottom: 15px;
+        }
+        .node-template {
+            padding: 10px;
+            background-color: #e0f2f7;
+            border: 1px solid #a7d9ed;
+            border-radius: 6px;
+            text-align: center;
+            cursor: grab;
+            font-size: 0.9em;
+            font-weight: bold;
+            color: #2b7ce9;
+            transition: background-color 0.2s, transform 0.1s;
+            user-select: none;
+        }
+        .node-template:hover {
+            background-color: #d1ecf1;
+            transform: translateY(-2px);
+        }
+        .node-template:active {
+            cursor: grabbing;
+        }
+        .editor-area {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            height: 100%;
+            min-height: 400px;
+            position: relative;
+        }
+
+        .controls {
+            text-align: center;
+            padding: 15px;
+            background-color: #fff;
+            border-bottom: 1px solid #eee;
+        }
+        .control-group {
+            margin-bottom: 15px;
+            padding-bottom: 10px;
+            border-bottom: 1px dashed #ddd;
+        }
+        .control-group:last-child {
+            border-bottom: none;
+            margin-bottom: 0;
+            padding-bottom: 0;
+        }
+        h2 { font-size: 1.2em; color: #333; margin-top: 0;}
+
+        input[type="text"], button, select {
+            padding: 8px 12px;
+            margin: 5px;
+            border-radius: 4px;
+            border: 1px solid #ccc;
+            font-size: 1em;
+        }
+        button {
+            background-color: #4CAF50;
+            color: white;
+            cursor: pointer;
+            border: none;
+            transition: background-color 0.3s ease;
+        }
+        button:hover { background-color: #45a049; }
+        .list-section button { background-color: #008CBA; }
+        .list-section button:hover { background-color: #007bb5; }
+        .delete-btn { background-color: #f44336; }
+        .delete-btn:hover { background-color: #da190b; }
+
+        #network-container {
+            flex: 1;
+            height: 100%;
+            min-height: 350px;
+            border-top: 1px solid lightgray;
+            background-color: #fcfcfc;
+            /* position: relative; */
+        }
+    </style>
+</head>
+<body>
+    <h1>MLOps DAG Editor (Database Managed)</h1>
+
+    <div class="main-container">
+        <div class="palette">
+            <h2>Node Types</h2>
+            <div class="node-template" draggable="true" data-node-type="data_ingestion">Data Ingestion</div>
+            <div class="node-template" draggable="true" data-node-type="data_preprocessing">Data Preprocessing</div>
+            <div class="node-template" draggable="true" data-node-type="model_training">Model Training</div>
+            <div class="node-template" draggable="true" data-node-type="model_evaluation">Model Evaluation</div>
+            <div class="node-template" draggable="true" data-node-type="model_deployment">Model Deployment</div>
+            <div class="node-template" draggable="true" data-node-type="monitoring">Monitoring</div>
+            <div class="node-template" draggable="true" data-node-type="custom_task">Custom Task</div>
+        </div>
+
+        <div class="editor-area">
+            <div class="controls">
+                <div class="control-group">
+                    <h2>Current DAG</h2>
+                    <input type="text" id="dagIdInput" placeholder="Enter DAG ID">
+                    <button onclick="loadDag()">Load DAG</button>
+                    <button onclick="saveDag()">Save DAG</button>
+                    <button onclick="clearGraph()">New DAG</button>
+                </div>
+
+                <div class="control-group list-section">
+                    <h2>Existing DAGs:</h2>
+                    <select id="existingDagsSelect">
+                        <option value="">-- Select a DAG --</option>
+                        {% for dag_id in dag_ids %}
+                        <option value="{{ dag_id }}">{{ dag_id }}</option>
+                        {% endfor %}
+                    </select>
+                    <button onclick="loadSelectedDag()">Load Selected</button>
+                    <button id="deleteDagBtn" onclick="deleteSelectedDag()">Delete Selected</button>
+                </div>
+            </div>
+
+            <div id="network-container"></div>
+        </div>
+    </div>
+
+    <script type="text/javascript" src="https://cdnjs.cloudflare.com/ajax/libs/vis-network/9.1.2/vis-network.min.js"></script>
+    <script type="text/javascript">
+        var container = document.getElementById('network-container');
+        var nodes = new vis.DataSet();
+        var edges = new vis.DataSet();
+        var network = null;
+
+        // 팔레트 → 드래그
+        document.querySelectorAll('.node-template').forEach(template => {
+            template.addEventListener('dragstart', function(e) {
+                e.dataTransfer.setData('text/plain', this.dataset.nodeType);
+                e.dataTransfer.effectAllowed = 'copy';
+            });
+        });
+
+        (function setupDragDrop() {
+            container.addEventListener('dragover', function(e) {
+                e.preventDefault();
+            });
+            container.addEventListener('drop', function(e) {
+                e.preventDefault();
+                const nodeType = e.dataTransfer.getData('text/plain');
+                if (nodeType) {
+                    const bbox = container.getBoundingClientRect();
+                    const x = e.clientX - bbox.left;
+                    const y = e.clientY - bbox.top;
+                    const networkPosition = network.DOMtoCanvas({ x: x, y: y });
+
+                    const newNodeId = `${nodeType}_${Date.now()}`;
+                    let newNodeLabel = nodeType.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+                    const userLabel = prompt(`Enter name for ${newNodeLabel} node:`, newNodeLabel);
+                    if (userLabel === null || userLabel.trim() === '') {
+                        return;
+                    }
+                    newNodeLabel = userLabel;
+                    const nodeColorMap = {
+                        data_ingestion: '#f7c873',
+                        data_preprocessing: '#7be6c7',
+                        model_training: '#7bb3e6',
+                        model_evaluation: '#e47be6',
+                        model_deployment: '#e67b7b',
+                        monitoring: '#b4eb59',
+                        custom_task: '#cccccc'
+                    };
+
+                    nodes.add({
+                        id: newNodeId,
+                        label: newNodeLabel,
+                        x: networkPosition.x,
+                        y: networkPosition.y,
+                        type: nodeType,
+                        color: { border: "#222", background: nodeColorMap[nodeType] || "#eee" }
+                    });
+                }
+            });
+        })();
+
+        var options = {
+            layout: { hierarchical: { direction: 'LR', sortMethod: 'directed', levelSeparation: 150, nodeSpacing: 100 } },
+            edges: { arrows: 'to', smooth: { type: 'cubicBezier' } },
+            nodes: { shape: 'box', margin: 10, font: { size: 14, color: '#333' }, color: { border: '#2B7CE9', background: '#D2E5FF' } },
+            physics: { enabled: false },
+            interaction: { hover: true, tooltipDelay: 300 },
+            manipulation: {
+                enabled: true,
+                addNode: function (nodeData, callback) {
+                    nodeData.label = prompt("Enter node name:", nodeData.label || "");
+                    if (nodeData.label) {
+                        nodeData.id = nodeData.label.toLowerCase().replace(/\s+/g, '_');
+                        callback(nodeData);
+                    } else {
+                        callback(null);
+                    }
+                },
+                addEdge: function (edgeData, callback) {
+                    if (edgeData.from === edgeData.to) {
+                        alert("Cannot connect to self!");
+                        callback(null);
+                        return;
+                    }
+                    edgeData.id = `${edgeData.from}_to_${edgeData.to}`;
+                    callback(edgeData);
+                },
+                editNode: function (nodeData, callback) {
+                    nodeData.label = prompt("Edit node name:", nodeData.label);
+                    if (nodeData.label) {
+                        callback(nodeData);
+                    } else {
+                        callback(null);
+                    }
+                },
+                deleteNode: true,
+                deleteEdge: true
+            }
+        };
+
+        function initializeNetwork() {
+            if (network) {
+                network.destroy();
+            }
+            var data = { nodes: nodes, edges: edges };
+            network = new vis.Network(container, data, options);
+        }
+
+        initializeNetwork();
+
+        function clearGraph() {
+            nodes.clear();
+            edges.clear();
+            document.getElementById('dagIdInput').value = '';
+            initializeNetwork();
+            alert("New (empty) DAG ready for editing.");
+        }
+
+        function saveDag() {
+            var dagId = document.getElementById('dagIdInput').value;
+            if (!dagId) {
+                alert("Please enter a DAG ID.");
+                return;
+            }
+            var dagData = {
+                id: dagId,
+                name: dagId,
+                description: "A DAG managed by Flask and SQLAlchemy.",
+                nodes: nodes.get(),
+                edges: edges.get()
+            };
+
+            fetch('/dag_vis/api/dag', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(dagData)
+            })
+            .then(response => response.json())
+            .then(result => {
+                if (result.error) {
+                    alert('Error saving DAG: ' + result.error);
+                } else {
+                    alert(result.message);
+                    location.reload();
+                }
+            })
+            .catch(error => console.error('Error saving DAG:', error));
+        }
+
+        function loadDag(dagIdToLoad = null) {
+            var dagId = dagIdToLoad || document.getElementById('dagIdInput').value;
+            if (!dagId) {
+                alert("Please enter or select a DAG ID to load.");
+                return;
+            }
+            fetch('/dag_vis/api/dag/' + dagId)
+                .then(response => response.json())
+                .then(data => {
+                    if (data.error) {
+                        alert(data.error);
+                    } else {
+                        nodes.clear();
+                        edges.clear();
+                        nodes.add(data.nodes);
+                        edges.add(data.edges);
+                        initializeNetwork();
+                        document.getElementById('dagIdInput').value = dagId;
+                        alert("DAG '" + dagId + "' loaded successfully.");
+                    }
+                })
+                .catch(error => console.error('Error loading DAG:', error));
+        }
+
+        function loadSelectedDag() {
+            var selectElement = document.getElementById('existingDagsSelect');
+            var selectedDagId = selectElement.value;
+            if (selectedDagId) {
+                document.getElementById('dagIdInput').value = selectedDagId;
+                loadDag(selectedDagId);
+            } else {
+                alert("No DAG selected.");
+            }
+        }
+
+        function deleteSelectedDag() {
+            var selectElement = document.getElementById('existingDagsSelect');
+            var selectedDagId = selectElement.value;
+            if (!selectedDagId) {
+                alert("No DAG selected to delete.");
+                return;
+            }
+            if (confirm(`Are you sure you want to delete DAG '${selectedDagId}'?`)) {
+                fetch('/dag_vis/api/dag/' + selectedDagId, {
+                    method: 'DELETE'
+                })
+                .then(response => response.json())
+                .then(result => {
+                    if (result.error) {
+                        alert('Error deleting DAG: ' + result.error);
+                    } else {
+                        alert(result.message);
+                        location.reload();
+                    }
+                })
+                .catch(error => console.error('Error deleting DAG:', error));
+            }
+        }
+    </script>
+</body>
+</html>
